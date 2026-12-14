@@ -17,7 +17,7 @@ set -euo pipefail
 
 CONFIG="$HOME/.c1s3upload.json"
 
-if [ $# -ne 1 ]; then
+if [ $# -lt 1 ]; then
   echo "Användning: $0 <sektion>[/<mapp>]"
   echo
   echo "  $0 architecture                 ordning på mapparna"
@@ -25,7 +25,12 @@ if [ $# -ne 1 ]; then
   exit 1
 fi
 
-TARGET="${1%/}"
+# Mappnamn med mellanslag funkar även utan citattecken:
+#   edit-order architecture/Östra kyrkogården
+TARGET="$*"
+TARGET="${TARGET%/}"
+# macOS kan skicka å/ä/ö i "nedbruten" form — normalisera så det matchar R2
+TARGET=$(/usr/bin/python3 -c "import sys,unicodedata; print(unicodedata.normalize('NFC', sys.argv[1]))" "$TARGET")
 if [[ "$TARGET" == */* ]]; then
   MODE=folder
   SECTION="${TARGET%%/*}"
@@ -190,7 +195,7 @@ else:
     meta = data if isinstance(data, dict) else {}
     lines += [
         '# Bildordning i ' + target + '.',
-        '# Översta raden visas först. cover.jpg ligger alltid före dessa.',
+        '# Översta raden visas först. cover.jpg (om den finns) är bara miniatyren i översikten.',
         '# Raderna med kolon är projektets uppgifter — ändra fritt.',
         '',
         'titel: '  + (meta.get('title')  or folder),

@@ -8,7 +8,9 @@
 #
 # Letar upp bilder som saknar motsvarighet i thumbs/, hämtar
 # originalet från R2, skalar med sips och laddar upp resultatet.
-# Bilder som redan har en thumbnail hoppas över.
+# Bilder som redan har en thumbnail hoppas över. En "thumbnail" under
+# 1 KB räknas som trasig och görs om (Lightroom-pluginen laddade en tid
+# upp felmeddelandet "sh: magick: command not found" i stället för bilden).
 # ============================================================
 
 set -euo pipefail
@@ -59,19 +61,26 @@ for PREFIX in "${PREFIXES[@]}"; do
   echo "──────────────────────────────────────────"
   echo "$PREFIX"
 
-  # Hela listan under prefixet (S3 ger max 1000 per anrop)
-  ALL=$(/usr/bin/curl -sS -k "${SIGV4[@]}" \
+  # Hela listan under prefixet (S3 ger max 1000 per anrop), med filstorlek
+  /usr/bin/curl -sS -k "${SIGV4[@]}" \
       "${ENDPOINT}/${BUCKET}?list-type=2&prefix=$(urlenc "$PREFIX")&max-keys=1000" \
     | /usr/bin/python3 -c "
 import sys, re, html
-for k in re.findall(r'<Key>(.*?)</Key>', sys.stdin.read(), re.S):
-    print(html.unescape(k))
-")
+for c in re.findall(r'<Contents>(.*?)</Contents>', sys.stdin.read(), re.S):
+    k = re.search(r'<Key>(.*?)</Key>', c, re.S)
+    n = re.search(r'<Size>(\d+)</Size>', c)
+    if k:
+        print(html.unescape(k.group(1)) + '\t' + (n.group(1) if n else '0'))
+" > "$TMPDIR_/list"
+  ALL=$(cut -f1 "$TMPDIR_/list")
 
   [ -n "$ALL" ] || { echo "  (tom)"; continue; }
 
-  # Befintliga thumbnails, för uppslag
-  echo "$ALL" | grep '/thumbs/' > "$TMPDIR_/have" 2>/dev/null || : > "$TMPDIR_/have"
+  # Befintliga thumbnails, för uppslag — trasiga (under 1 KB) räknas inte
+  /usr/bin/awk -F'\t' '$1 ~ /\/thumbs\// && $2 >= 1024 { print $1 }' "$TMPDIR_/list" \
+    > "$TMPDIR_/have"
+  BROKEN=$(/usr/bin/awk -F'\t' '$1 ~ /\/thumbs\// && $2 < 1024' "$TMPDIR_/list" | wc -l | tr -d ' ')
+  [ "$BROKEN" -gt 0 ] && echo "  $BROKEN trasiga thumbnails görs om"
 
   # Originalbilder: hoppa över thumbs/ och icke-bilder
   ORIGINALS=$(echo "$ALL" \
